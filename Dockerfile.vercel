@@ -1,0 +1,11 @@
+FROM node:24-bookworm-slim
+WORKDIR /app
+ENV PLAYWRIGHT_BROWSERS_PATH=/browsers NODE_ENV=production
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npx playwright-core install --with-deps --no-shell chromium && rm -rf /var/lib/apt/lists/*
+COPY server ./server
+COPY public ./public
+# HOST beyond localhost switches on hosted mode, which blocks private networks.
+ENV HOST=0.0.0.0 PORT=80 HOME=/tmp PEEL_USER=node PEEL_NO_SANDBOX=1
+EXPOSE 80
+CMD ["node", "server/index.js"]
