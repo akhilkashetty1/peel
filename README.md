@@ -2,7 +2,7 @@
 
 Paste a website address. A real browser visits it, and you get to play with what it found: how fast it is, who it talks to, what it remembers, who it locks out, and what to fix first. No developer knowledge needed.
 
-**Try it: [peel-alpha.vercel.app](https://peel-alpha.vercel.app)**
+**Try it: [peel.datsnip.com](https://peel.datsnip.com)**
 
 ## Run it
 
