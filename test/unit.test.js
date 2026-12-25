@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { normalise, isPrivate } from '../server/target.js';
 import { wall, explainFailure } from '../server/classify.js';
 import { groupCompanies, describeCookie, findFeatures, missingFeatureIds, securityChecks } from '../server/knowledge.js';
+import { chanceToBeat, convincing } from '../public/odds.js';
 import { freezeEstimate, metricScore, totalScore } from '../public/score.js';
 
 const code = (s) => { try { return normalise(s).url.href; } catch (e) { return e.code; } };
@@ -54,4 +55,10 @@ test('freezes are added up when Lighthouse gives no total', () => {
   assert.equal(freezeEstimate(tasks, 1000), 150 + 100); // before 1000 ms nobody could have noticed
   assert.equal(freezeEstimate(undefined, 1000), null);
   assert.equal(freezeEstimate([], 1000), 0);
+});
+test('the A/B game does not crown lucky versions', () => {
+  assert.ok(Math.abs(chanceToBeat({ seen: 100, sold: 5 }, { seen: 100, sold: 5 }) - 0.5) < 1e-6);
+  assert.ok(Math.abs(chanceToBeat({ seen: 2000, sold: 100 }, { seen: 2000, sold: 130 }) - 0.9785) < 0.002);
+  assert.equal(convincing({ seen: 50, sold: 1 }, { seen: 50, sold: 9 }), false); // too few sales to trust
+  assert.equal(convincing({ seen: 2000, sold: 100 }, { seen: 2000, sold: 160 }), true);
 });

@@ -33,6 +33,7 @@ export function peelable(front, under, { label = 'Peel it back', open = [-0.3, 0
     for (const [k, v] of Object.entries({ x1: m[0], y1: m[1], x2: px, y2: py })) g.setAttribute(k, v);
   }
   function tick() {
+    if (!at) { raf = 0; return; } // the pointer can arrive before the box has a size
     const k = calm.matches ? 1 : drag ? 0.45 : 0.13;
     at = at.map((v, i) => v + (goal[i] - v) * k);
     draw();

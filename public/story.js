@@ -1,6 +1,7 @@
 // The whole report in a few taps: one picture and a handful of words per screen.
 import { h, picture, many, size, face, calm, filmAt } from './ui.js';
 import { band } from './score.js';
+import { ghost } from './ghost.js';
 
 const later = (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); };
 function countUp(el, to, ms = 1400, show = (v) => Math.round(v).toLocaleString('en')) {
@@ -56,6 +57,8 @@ function screens(r, guess, leave) {
     const w = h('b', { class: 'huge' });
     add('sun', 'One page, this much luggage', [pile, h('div', null, w, h('p', { class: 'after' }, `That’s the text of about ${many(books, 'novel')}.`))], () => countUp(w, total, 1400, size));
   }
+
+  add('snip', 'Robots never get annoyed', [ghost('huge-ghost'), h('div', { class: 'after' }, h('p', null, 'People do. Could you buy a kettle from a broken shop?'), h('div', { class: 'row' }, h('button', { type: 'button', class: 'solid', onclick: () => leave('people') }, 'Try the broken shop')))]);
 
   const top = r.fixes.slice(0, 3);
   add('ink', top.length ? 'Start with these' : 'Nothing to fix!', [h('ol', { class: 'topfix' }, top.map((f) => h('li', null, f.title))), h('div', { class: 'row' }, h('button', { type: 'button', class: 'solid', onclick: () => leave('todo') }, 'Show me how'), h('button', { type: 'button', class: 'quiet', onclick: () => leave() }, 'Play with everything'))]);

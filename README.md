@@ -66,7 +66,9 @@ Peel does not log in for you and does not try to get around bot checks.
 
 ## About Datsnip
 
-Peel is made by the people behind [Datsnip](https://datsnip.com). It's mentioned in two places: one line on the start page and one line in the "What can't a robot see?" exhibit. It never affects scores or fixes, no scan data is sent to it, and Peel labels it as a tracker on sites that use it, like any similar tool.
+Peel is made by the people behind [Datsnip](https://datsnip.com), and wears its branding: the ghost, the "by Datsnip" mark, the footer, and the broken-shop game in "What can't a robot see?", which follows Datsnip's own three steps. Links to Datsnip carry `?ref=peel-…` so we can see where a click came from.
+
+It never affects scores or fixes, no scan data is sent to Datsnip, and Peel labels Datsnip as a tracker like any other. The MIT licence covers Peel's code. The Datsnip name and ghost logo are not part of it, so please swap them out in your own version (`public/ghost.js`).
 
 ## Hosting it for other people
 

@@ -1,3 +1,5 @@
+import { companion, ghost, madeBy } from './ghost.js';
+import { humanRoom, signoff } from './rooms/human.js';
 import { h, choices, many, picture, tell } from './ui.js';
 import { peelable } from './peel.js';
 import { report } from './report.js';
@@ -22,7 +24,7 @@ async function keep(r) {
   keys.onsuccess = () => keys.result.map((k, i) => [k, all.result[i].at]).sort((a, b) => b[1] - a[1]).slice(20).forEach(([k]) => store.delete(k));
 }
 const show = (...nodes) => { app.replaceChildren(...nodes); scrollTo(0, 0); };
-const wordmark = () => h('a', { class: 'wordmark', href: '#/' }, 'Peel');
+const wordmark = (where = 'top') => h('div', { class: 'lockup' }, h('a', { class: 'wordmark', href: '#/' }, 'Peel'), madeBy(where));
 
 /* ---------- start ---------- */
 function form(value = '', device = 'mobile', against) {
@@ -32,9 +34,9 @@ function form(value = '', device = 'mobile', against) {
     h('div', { class: 'ask-row' }, input, h('button', { class: 'solid' }, 'Peel it')),
     h('div', { class: 'ask-as' }, h('span', null, 'Visit on a'), choices('Device', [['Phone', 'mobile'], ['Laptop', 'desktop']], (d) => { device = d; }, device === 'desktop' ? 1 : 0)));
 }
-function home() {
+function home(value = '') {
   const front = h('div', { class: 'fake' }, h('div', { class: 'fake-pic' }), h('b', null, 'A lovely, ordinary website'), h('i'), h('i'), h('i', { style: { width: '60%' } }), h('span', { class: 'fake-btn' }, 'Shop now'));
-  const under = h('div', { class: 'underlist' }, ...['Who is watching', 'What it remembers', 'Why it’s slow', 'Who it locks out', 'What to fix'].map((t) => h('span', null, t)));
+  const under = h('div', { class: 'underlist' }, ghost('peek'), ...['Who is watching', 'What it remembers', 'Why it’s slow', 'Who it locks out', 'What to fix'].map((t) => h('span', null, t)));
   const p = peelable(front, under);
   const pick = h('input', { type: 'file', accept: '.json,application/json', class: 'sr', onchange: async () => {
     try { open(JSON.parse(await pick.files[0].text())); } catch { stopped({ title: 'That file didn’t open', message: 'Choose a report you downloaded from Peel.' }); }
@@ -43,10 +45,10 @@ function home() {
     h('div', { class: 'home-grid' },
       h('div', null, h('h1', null, 'See what a website is really doing'),
         h('p', { class: 'lead' }, 'Paste an address. Then play with what we find.'),
-        form(),
+        form(value),
         h('p', { class: 'small' }, 'Try ', ...['wikipedia.org', 'bbc.com', 'github.com'].flatMap((u, i) => [i ? ', ' : '', h('button', { type: 'button', class: 'link', onclick: () => start(u, 'mobile') }, u)]), '. Or ', h('label', { class: 'link file' }, pick, 'open a saved report'), '.'),
-        h('p', { class: 'small' }, 'Free and open source, from the makers of ', h('a', { href: 'https://datsnip.com/?ref=peel', target: '_blank', rel: 'noopener' }, 'Datsnip'), '.')),
-      h('div', { class: 'home-peel' }, p.box, p.button))));
+        h('a', { class: 'dare', href: '#/shop' }, ghost(), h('span', null, h('b', null, 'No website? Break ours.'), ' A one-minute game about getting stuck.'))),
+      h('div', { class: 'home-peel' }, p.box, p.button))), signoff());
 }
 
 /* ---------- scanning ---------- */
@@ -64,7 +66,7 @@ function start(raw, device, { force = false, against = null } = {}) {
   const said = h('output', null, '5');
   const range = h('input', { type: 'range', min: 0, max: 60, value: 5, id: 'guess', oninput: (e) => { guess = Number(e.target.value); said.textContent = guess === 60 ? '60+' : guess; } });
   show(h('main', { class: 'scan' }, h('header', null, wordmark(), h('a', { class: 'quiet', href: '#/' }, 'Cancel')),
-    h('div', { class: 'scan-grid' }, screen, h('div', null, title,
+    h('div', { class: 'scan-grid' }, h('div', { class: 'scan-side' }, screen, companion()), h('div', null, title,
       h('p', null, 'About a minute. We’re loading it for real.'), steps,
       h('div', { class: 'guess' }, h('label', { for: 'guess' }, 'Take a guess: how many other companies will find out?'), h('div', null, range, said)),
       h('p', { class: 'feed-title' }, count), feed))));
@@ -133,6 +135,15 @@ async function route() {
   stream?.leave(); stream = null;
   document.title = 'Peel: see what a website is really doing';
   const pair = location.hash.match(/^#\/race\/([\w-]+)\/([\w-]+)$/);
+  if (location.hash === '#/shop') { document.title = 'Break our shop · Peel'; return show(h('header', { class: 'bar' }, wordmark('shop'), h('a', { class: 'quiet', href: '#/' }, 'Peel a website')), h('main', null, humanRoom({ alone: true })), signoff()); }
+  // An address handed over by a link. Only Datsnip's own box starts a scan by itself: there, someone already pressed the button.
+  const given = location.hash.match(/^#\/try\/(.{1,2000})$/)?.[1];
+  if (given) {
+    let url = ''; try { url = decodeURIComponent(given); } catch { /* a broken link just opens the start page */ }
+    history.replaceState(null, '', '#/');
+    if (url && /^https:\/\/(www\.)?datsnip\.com\//.test(document.referrer) && performance.getEntriesByType('navigation')[0]?.type === 'navigate') return start(url, 'mobile');
+    return home(url);
+  }
   if (!id && !pair) return home();
   try {
     if (pair) return show(race(await load(pair[1]), await load(pair[2]), wordmark()));

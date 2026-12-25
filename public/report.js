@@ -6,7 +6,8 @@ import { privacyRoom } from './rooms/privacy.js';
 import { everyoneRoom } from './rooms/everyone.js';
 import { hoodRoom } from './rooms/hood.js';
 import { todoRoom } from './rooms/todo.js';
-import { humanRoom } from './rooms/human.js';
+import { humanRoom, signoff } from './rooms/human.js';
+import { madeBy } from './ghost.js';
 import { story } from './story.js';
 import { shareCard } from './card.js';
 
@@ -33,7 +34,7 @@ export function report(r, guess, { again, rival }) {
   const scores = [['performance', say('Speed', 'Performance')], ['accessibility', say('Works for everyone', 'Accessibility')], ['practices', say('Good habits', 'Best practices')], ['seo', say('Easy to find', 'SEO')]];
 
   return [
-    h('nav', { class: 'bar', 'aria-label': 'Report' }, h('a', { class: 'wordmark', href: '#/' }, 'Peel'),
+    h('nav', { class: 'bar', 'aria-label': 'Report' }, h('div', { class: 'lockup' }, h('a', { class: 'wordmark', href: '#/' }, 'Peel'), madeBy('report')),
       h('div', { class: 'bar-links' }, link('speed', 'Speed'), link('privacy', 'Privacy'), link('everyone', 'Everyone'), link('people', 'People'), link('hood', 'Under the hood'), link('todo', 'To-do list')),
       choices('Wording', [['Plain words', 'plain'], ['Developer words', 'dev']], (w) => { document.body.dataset.words = w; }, document.body.dataset.words === 'dev' ? 1 : 0)),
     h('main', null,
@@ -45,5 +46,6 @@ export function report(r, guess, { again, rival }) {
           more('What do these mean?', h('p', { class: 'small' }, say('Scores run from 0 to 100, and 90 or more is good. They come from Lighthouse, the tool developers use. They move a few points between visits, so don’t chase a perfect 100.', `Lighthouse ${r.lighthouse}, ${r.device} preset with applied (devtools) throttling. PageSpeed Insights uses simulated throttling, so its numbers will differ somewhat.`))),
           h('div', { class: 'row' }, h('button', { class: 'solid', onclick: () => story(r, guess) }, 'Play the story'), h('a', { class: 'quiet', href: '#todo', onclick: jump('todo') }, `See ${many(r.fixes.length, 'fix', 'fixes')}`), h('button', { class: 'quiet', onclick: () => shareCard(r) }, 'Get a picture to share')), h('div', { class: 'row small' }, h('button', { class: 'link', onclick: again }, 'Scan again'), h('button', { class: 'link', onclick: save }, 'Save report')))),
       speedRoom(r, rival), privacyRoom(r), everyoneRoom(r), humanRoom(), hoodRoom(r), todoRoom(r)),
+    signoff(),
   ];
 }
