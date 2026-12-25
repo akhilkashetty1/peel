@@ -8,6 +8,7 @@ import { startGuard } from './guard.js';
 import { wall, explainFailure } from './classify.js';
 import { groupCompanies, describeCookie, securityChecks, findFeatures, latestBrowsers } from './knowledge.js';
 import { buildFixes } from './fixes.js';
+import { freezeEstimate, totalScore } from '../public/score.js';
 
 const MOBILE = { ...devices['Pixel 7'] };
 const DESKTOP = { viewport: { width: 1350, height: 940 } };
@@ -51,8 +52,8 @@ export async function scan(o) {
 }
 
 async function run({ input, device, force, hosted, signal, emit, own }) {
-  // A hosted copy is shared, so it lingers less. Measuring keeps its full time: cut short, heavy pages get no speed score.
-  const pace = hosted ? { load: 7000, idle: 2500, settle: 1000, measure: 45000 } : { load: 12000, idle: 5000, settle: 1500, measure: 45000 };
+  // A hosted copy is shared, so it lingers less. Pages still busy after that get an estimated speed score.
+  const pace = hosted ? { load: 7000, idle: 2500, settle: 1000, measure: 30000 } : { load: 12000, idle: 5000, settle: 1500, measure: 45000 };
   const target = normalise(input);
   let { url } = target;
   if (hosted) {
@@ -255,6 +256,12 @@ function assemble({ url, device, visit, lhr, film, engines, walled }) {
   const net = lhr.audits['network-requests']?.details?.items ?? [];
   const main = (lhr.audits['lcp-breakdown-insight']?.details?.items ?? []).find((i) => i.type === 'node');
   const tasks = lhr.audits['long-tasks']?.details?.items ?? [];
+  // Pages that never go quiet get no freeze time from Lighthouse, and so no speed score. Add up the freezes it did record.
+  let speed = score('performance'), estimated = false;
+  if (metrics.tbt == null && [metrics.fcp, metrics.si, metrics.lcp, metrics.cls].every((v) => v != null)) {
+    metrics.tbt = freezeEstimate(lhr.audits['long-tasks']?.details?.items, metrics.fcp);
+    if (metrics.tbt != null && speed == null) { speed = totalScore(metrics, device); estimated = true; }
+  }
   const { own, companies } = groupCompanies(visit.requests, facts.finalUrl);
   const security = securityChecks(facts.finalUrl, facts.headers);
   const local = /^http:\/\/(localhost|127\.)/.test(facts.finalUrl);
@@ -264,11 +271,12 @@ function assemble({ url, device, visit, lhr, film, engines, walled }) {
   if (plain(facts.finalUrl) !== plain(url.href)) notes.push(`The site sent us on to ${facts.finalUrl}.`);
   if (lhr.runtimeError?.message) notes.push('Lighthouse couldn’t measure this page fully, so some speed numbers are missing.');
   if (lhr.runWarnings?.length) notes.push(...lhr.runWarnings.filter((w) => !/was redirected to/.test(w)).map((w) => w.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')).slice(0, 2));
+  if (estimated) notes.push('This page never stopped working, so its speed score is our estimate. The real one could be lower.');
   if (local) notes.push('This is running on your own computer, so real visitors will wait longer than this.');
   return {
     version: 1, at: new Date().toISOString(), lighthouse: lhr.lighthouseVersion, device,
     url: url.href, finalUrl: facts.finalUrl, host: new URL(facts.finalUrl).host.replace(/^www\./, ''), notes,
-    scores: { performance: score('performance'), accessibility: score('accessibility'), practices: score('best-practices'), seo: score('seo') },
+    estimated, scores: { performance: speed, accessibility: score('accessibility'), practices: score('best-practices'), seo: score('seo') },
     metrics, longestTask: Math.max(0, ...tasks.map((t) => t.duration)),
     serverTime: val('server-response-time'),
     biggest: main ? { label: main.nodeLabel ?? null, snippet: main.snippet ?? null } : null,

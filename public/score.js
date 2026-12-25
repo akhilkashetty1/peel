@@ -30,4 +30,9 @@ export function totalScore(m, device = 'mobile') {
   }
   return weight ? Math.round((sum / weight) * 100) : null;
 }
+/** Total freezing after something first appeared. Only the part of each task beyond 50 ms counts, as in Lighthouse. */
+export function freezeEstimate(tasks, fcp) {
+  if (!tasks || fcp == null) return null;
+  return tasks.reduce((sum, t) => sum + Math.max(0, t.startTime + t.duration - Math.max(t.startTime, fcp) - 50), 0);
+}
 export const band = (score) => (score == null ? 'none' : score >= 90 ? 'good' : score >= 50 ? 'ok' : 'poor');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { normalise, isPrivate } from '../server/target.js';
 import { wall, explainFailure } from '../server/classify.js';
 import { groupCompanies, describeCookie, findFeatures, missingFeatureIds, securityChecks } from '../server/knowledge.js';
-import { metricScore, totalScore } from '../public/score.js';
+import { freezeEstimate, metricScore, totalScore } from '../public/score.js';
 
 const code = (s) => { try { return normalise(s).url.href; } catch (e) { return e.code; } };
 test('addresses people actually type', () => {
@@ -48,4 +48,10 @@ test('scoring curve hits its published anchor points', () => {
   assert.ok(Math.abs(metricScore('lcp', 2500) - 0.9) < 0.005);
   assert.ok(Math.abs(metricScore('lcp', 4000) - 0.5) < 0.005);
   assert.equal(totalScore({ fcp: 0, si: 0, lcp: 0, tbt: 0, cls: 0 }), 100);
+});
+test('freezes are added up when Lighthouse gives no total', () => {
+  const tasks = [{ startTime: 0, duration: 900 }, { startTime: 900, duration: 300 }, { startTime: 2000, duration: 150 }, { startTime: 3000, duration: 40 }];
+  assert.equal(freezeEstimate(tasks, 1000), 150 + 100); // before 1000 ms nobody could have noticed
+  assert.equal(freezeEstimate(undefined, 1000), null);
+  assert.equal(freezeEstimate([], 1000), 0);
 });
