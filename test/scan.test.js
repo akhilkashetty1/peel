@@ -26,3 +26,10 @@ test('a full report finds what was planted', async () => {
   for (const id of ['image-alt', 'button-name', 'early-cookies', 'headers']) assert.ok(r.fixes.some((f) => f.id === id), id);
   assert.ok(Math.abs(totalScore(r.metrics, 'mobile') - r.scores.performance) <= 1, 'our mixer agrees with Lighthouse');
 });
+test('a page that never goes quiet still gets a speed score, marked as an estimate', async () => {
+  const { report: r } = await run('/busy', { measureMs: 12000 });
+  assert.equal(r.estimated, true);
+  assert.ok(r.metrics.tbt > 500 && r.longestTask >= 100, `froze ${r.metrics.tbt}, longest ${r.longestTask}`);
+  assert.equal(typeof r.scores.performance, 'number');
+  assert.ok(r.notes.some((n) => /our estimate/.test(n)));
+});

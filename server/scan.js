@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import { chromium, firefox, webkit, devices } from 'playwright-core';
 import lighthouse, { desktopConfig } from 'lighthouse';
+import { TraceProcessor } from 'lighthouse/core/lib/tracehouse/trace-processor.js';
 import { normalise, resolvePublic, Stop } from './target.js';
 import { startGuard } from './guard.js';
 import { wall, explainFailure } from './classify.js';
@@ -51,7 +52,7 @@ export async function scan(o) {
   }
 }
 
-async function run({ input, device, force, hosted, signal, emit, own }) {
+async function run({ input, device, force, hosted, signal, emit, own, measureMs }) {
   // A hosted copy is shared, so it lingers less. Pages still busy after that get an estimated speed score.
   const pace = hosted ? { load: 7000, idle: 2500, settle: 1000, measure: 30000 } : { load: 12000, idle: 5000, settle: 1500, measure: 45000 };
   const target = normalise(input);
@@ -89,7 +90,7 @@ async function run({ input, device, force, hosted, signal, emit, own }) {
     }
 
     emit('step', { id: 'measure' });
-    const measured = await lighthouse(url.href, { port, output: 'json', logLevel: 'silent', throttlingMethod: 'devtools', maxWaitForLoad: pace.measure, disableFullPageScreenshot: true, onlyCategories: ['performance', 'accessibility', 'best-practices', 'seo'], locale: 'en-US' }, device === 'desktop' ? desktopConfig : undefined);
+    const measured = await lighthouse(url.href, { port, output: 'json', logLevel: 'silent', throttlingMethod: 'devtools', maxWaitForLoad: measureMs ?? pace.measure, disableFullPageScreenshot: true, onlyCategories: ['performance', 'accessibility', 'best-practices', 'seo'], locale: 'en-US' }, device === 'desktop' ? desktopConfig : undefined);
     const lhr = measured?.lhr;
     if (!lhr) throw new Stop('measure', 'The measurement didn’t finish', 'The page opened, but Lighthouse couldn’t measure it. Try again.');
 
@@ -97,7 +98,7 @@ async function run({ input, device, force, hosted, signal, emit, own }) {
     const engines = await otherEngines(url, device, proxy, visit, signal);
 
     emit('step', { id: 'write' });
-    return assemble({ url, device, visit, lhr, film: filmstrip(measured.artifacts, lhr), engines, walled: w });
+    return assemble({ url, device, visit, lhr, trace: measured.artifacts?.Trace, film: filmstrip(measured.artifacts, lhr), engines, walled: w });
   } catch (e) {
     if (signal.aborted) throw new Stop('cancelled', 'Scan cancelled', '');
     // Our own bugs must not be blamed on the site.
@@ -247,7 +248,12 @@ function filmstrip(artifacts, lhr) {
   return [...keep].sort((a, b) => a.t - b.t).map((f) => ({ t: f.t, data: `data:image/jpeg;base64,${f.raw}` }));
 }
 
-function assemble({ url, device, visit, lhr, film, engines, walled }) {
+/** Every stretch of work on the page's main thread, straight from the recording. */
+function mainThreadTasks(trace) {
+  try { return TraceProcessor.getMainThreadTopLevelEvents(TraceProcessor.processTrace(trace)).map((e) => ({ startTime: e.start, duration: e.duration })); } catch { return null; }
+}
+
+function assemble({ url, device, visit, lhr, trace, film, engines, walled }) {
   const { facts } = visit;
   const val = (id) => lhr.audits[id]?.numericValue ?? null;
   const score = (id) => (lhr.categories[id]?.score == null ? null : Math.round(lhr.categories[id].score * 100));
@@ -255,11 +261,13 @@ function assemble({ url, device, visit, lhr, film, engines, walled }) {
   const metrics = { ttfb: m.timeToFirstByte ?? null, fcp: val('first-contentful-paint'), si: val('speed-index'), lcp: val('largest-contentful-paint'), tbt: val('total-blocking-time'), cls: val('cumulative-layout-shift') };
   const net = lhr.audits['network-requests']?.details?.items ?? [];
   const main = (lhr.audits['lcp-breakdown-insight']?.details?.items ?? []).find((i) => i.type === 'node');
-  const tasks = lhr.audits['long-tasks']?.details?.items ?? [];
-  // Pages that never go quiet get no freeze time from Lighthouse, and so no speed score. Add up the freezes it did record.
+  let tasks = lhr.audits['long-tasks']?.details?.items ?? [];
+  // Pages that never go quiet get no freeze time from Lighthouse, and so no speed score. Add them up from its recording.
   let speed = score('performance'), estimated = false;
   if (metrics.tbt == null && [metrics.fcp, metrics.si, metrics.lcp, metrics.cls].every((v) => v != null)) {
-    metrics.tbt = freezeEstimate(lhr.audits['long-tasks']?.details?.items, metrics.fcp);
+    const recorded = mainThreadTasks(trace);
+    metrics.tbt = freezeEstimate(recorded, metrics.fcp);
+    if (recorded) tasks = recorded;
     if (metrics.tbt != null && speed == null) { speed = totalScore(metrics, device); estimated = true; }
   }
   const { own, companies } = groupCompanies(visit.requests, facts.finalUrl);
@@ -277,7 +285,7 @@ function assemble({ url, device, visit, lhr, film, engines, walled }) {
     version: 1, at: new Date().toISOString(), lighthouse: lhr.lighthouseVersion, device,
     url: url.href, finalUrl: facts.finalUrl, host: new URL(facts.finalUrl).host.replace(/^www\./, ''), notes,
     estimated, scores: { performance: speed, accessibility: score('accessibility'), practices: score('best-practices'), seo: score('seo') },
-    metrics, longestTask: Math.max(0, ...tasks.map((t) => t.duration)),
+    metrics, longestTask: tasks.reduce((most, t) => Math.max(most, t.duration), 0),
     serverTime: val('server-response-time'),
     biggest: main ? { label: main.nodeLabel ?? null, snippet: main.snippet ?? null } : null,
     film,

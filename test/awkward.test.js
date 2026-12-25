@@ -30,15 +30,16 @@ test('the guard proxy refuses private addresses', async () => {
   assert.equal(status, 403);
 });
 test('cancelling lets go quickly at any moment, and leaves no browser behind', async () => {
-  const browsers = () => execFileSync('ps', ['-Ao', 'pid=,stat=,args=']).toString().split('\n').filter((l) => l.includes('playwright_chromiumdev_profile') && !/^\s*\d+\s+Z/.test(l)).map((l) => l.trim().split(/\s+/)[0]);
-  const before = new Set(browsers());
+  const alive = () => execFileSync('ps', ['-Ao', 'ppid=,stat=,args=']).toString().split('\n').map((l) => l.match(/^\s*(\d+)\s+(\S+).*--user-data-dir=(\S*playwright_chromiumdev_profile\S*)/)).filter((m) => m && !m[2].startsWith('Z'));
+  const ours = new Set(); // profile folders of browsers this file started; other test files have their own open
   for (const step of ['open', 'shot', 'measure']) { // starting, page open, Lighthouse busy
     const a = new AbortController();
     let at;
-    const { kind } = await run('/', { signal: a.signal, emit: (type, d) => { if (!at && (type === step || d.id === step)) { at = 1; setTimeout(() => { at = Date.now(); a.abort(); }, 400); } } });
+    const { kind } = await run('/', { signal: a.signal, emit: (type, d) => { if (!at && (type === step || d.id === step)) { at = 1; setTimeout(() => { for (const m of alive()) if (Number(m[1]) === process.pid) ours.add(m[3]); at = Date.now(); a.abort(); }, 400); } } });
     assert.equal(kind, 'cancelled', step);
     assert.ok(Date.now() - at < 6000, `${step} took ${Date.now() - at} ms`);
   }
   await new Promise((r) => setTimeout(r, 1500));
-  assert.deepEqual(browsers().filter((p) => !before.has(p)), []);
+  assert.equal(ours.size, 3, 'saw every browser while it ran');
+  assert.deepEqual(alive().filter((m) => ours.has(m[3])).map((m) => m[3]), []);
 });

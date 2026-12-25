@@ -25,6 +25,7 @@ const ROUTES = {
   '/broken': html('<h1>Oops, something broke</h1>', { status: 503 }),
   '/blank': html('<div id="root"></div>'),
   '/robot': html('<title>Just a moment...</title>Verifying you are human', { status: 403 }),
+  '/busy': html('<title>Busy</title><h1>Busy page</h1><p>This page keeps itself occupied and never lets the browser rest.</p><script>setInterval(()=>{const e=performance.now()+120;while(performance.now()<e);},500)</script>'),
   '/loop': { status: 302, headers: { location: '/loop' }, body: '' },
   '/file.pdf': { type: 'application/pdf', body: '%PDF-1.4' },
   '/file.zip': { type: 'application/zip', headers: { 'content-disposition': 'attachment' }, body: 'PK' },
