@@ -17,22 +17,42 @@ const freePort = () => new Promise((ok, no) => {
   const s = net.createServer().on('error', no).listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); });
 });
 
+/** A browser server rather than a plain launch, because only that can be killed outright when it hangs. */
 async function launchChrome(args, proxy) {
   // The browser gets no environment secrets. PEEL_NO_SANDBOX is for containers that are already isolated VMs.
   const { PATH, HOME, TMPDIR, LANG } = process.env;
   const env = Object.fromEntries(Object.entries({ PATH, HOME, TMPDIR, LANG }).filter(([, v]) => v));
-  const opts = { args, proxy, timeout: 30000, env, chromiumSandbox: process.env.PEEL_NO_SANDBOX !== '1' };
-  try { return await chromium.launch({ ...opts, channel: 'chrome' }); } catch (first) {
+  const opts = { host: '127.0.0.1', args, proxy, timeout: 30000, env, chromiumSandbox: process.env.PEEL_NO_SANDBOX !== '1' };
+  try { return await chromium.launchServer({ ...opts, channel: 'chrome' }); } catch (first) {
     if (!fs.existsSync(chromium.executablePath())) {
       if (/not found|Executable doesn't exist/i.test(first.message)) throw new Stop('no-browser', 'Peel needs Chrome', 'Install Google Chrome, or run “npx playwright-core install chromium”, then try again.');
       throw first;
     }
-    return chromium.launch({ ...opts, channel: 'chromium' });
+    return chromium.launchServer({ ...opts, channel: 'chromium' });
   }
 }
 
 /** @param {{input:string,device:'mobile'|'desktop',force:boolean,hosted:boolean,signal:AbortSignal,emit:(type:string,data:object)=>void}} o */
-export async function scan({ input, device, force, hosted, signal, emit }) {
+export async function scan(o) {
+  const { signal } = o;
+  const open = []; // everything that must be gone when the scan ends, however it ends
+  let tidying;
+  const tidy = () => (tidying ??= within(Promise.allSettled(open.splice(0).reverse().map((close) => close())), 5000));
+  let stop;
+  // Lighthouse can wait forever on a browser that has gone, so an abort must win without its help.
+  const aborted = new Promise((_, no) => { stop = () => tidy().then(() => no(new Stop('cancelled', 'Scan cancelled', ''))); });
+  if (signal.aborted) stop(); else signal.addEventListener('abort', stop);
+  const work = run({ ...o, own: (close) => (tidying ? close() : open.push(close)) });
+  work.catch(() => {});
+  try { return await Promise.race([work, aborted]); } finally {
+    signal.removeEventListener('abort', stop);
+    await tidy();
+  }
+}
+
+async function run({ input, device, force, hosted, signal, emit, own }) {
+  // A hosted copy is shared, so one heavy page may not hold everyone up for long.
+  const pace = hosted ? { load: 7000, idle: 2500, settle: 1000, measure: 30000 } : { load: 12000, idle: 5000, settle: 1500, measure: 45000 };
   const target = normalise(input);
   let { url } = target;
   if (hosted) {
@@ -42,22 +62,22 @@ export async function scan({ input, device, force, hosted, signal, emit }) {
   }
   const guard = hosted ? await startGuard() : null;
   const proxy = guard ? { server: guard.url, bypass: '<-loopback>' } : undefined;
-  let browser;
-  const stop = () => browser?.close().catch(() => {});
-  signal.addEventListener('abort', stop);
+  if (guard) own(() => guard.close());
   try {
     emit('step', { id: 'open' });
     const port = await freePort();
     // WebRTC could otherwise send traffic around the guard proxy.
-    browser = await launchChrome([`--remote-debugging-port=${port}`, ...(hosted ? ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] : [])], proxy);
+    const chrome = await launchChrome([`--remote-debugging-port=${port}`, ...(hosted ? ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] : [])], proxy);
+    own(() => chrome.kill());
     if (signal.aborted) throw new Stop('cancelled', 'Scan cancelled', '');
+    const browser = await chromium.connect(chrome.wsEndpoint(), { timeout: 15000 });
 
     let visit;
-    try { visit = await visitPage(browser, url, device, emit); } catch (e) {
+    try { visit = await visitPage(browser, url, device, emit, pace); } catch (e) {
       // Someone typed a bare name and the site has no https: try the old way before giving up.
       if (target.guessed && url.protocol === 'https:' && /CONNECTION_REFUSED|SSL_PROTOCOL|CONNECTION_CLOSED|TIMED_OUT|Timeout/i.test(e.message)) {
         url = new URL(url.href.replace(/^https/, 'http'));
-        visit = await visitPage(browser, url, device, emit);
+        visit = await visitPage(browser, url, device, emit, pace);
       } else throw e;
     }
     const w = wall({ ...visit.facts, requestedUrl: url.href });
@@ -68,7 +88,7 @@ export async function scan({ input, device, force, hosted, signal, emit }) {
     }
 
     emit('step', { id: 'measure' });
-    const measured = await lighthouse(url.href, { port, output: 'json', logLevel: 'silent', throttlingMethod: 'devtools', maxWaitForLoad: 45000, onlyCategories: ['performance', 'accessibility', 'best-practices', 'seo'], locale: 'en-US' }, device === 'desktop' ? desktopConfig : undefined);
+    const measured = await lighthouse(url.href, { port, output: 'json', logLevel: 'silent', throttlingMethod: 'devtools', maxWaitForLoad: pace.measure, disableFullPageScreenshot: true, onlyCategories: ['performance', 'accessibility', 'best-practices', 'seo'], locale: 'en-US' }, device === 'desktop' ? desktopConfig : undefined);
     const lhr = measured?.lhr;
     if (!lhr) throw new Stop('measure', 'The measurement didn’t finish', 'The page opened, but Lighthouse couldn’t measure it. Try again.');
 
@@ -81,14 +101,10 @@ export async function scan({ input, device, force, hosted, signal, emit }) {
     if (signal.aborted) throw new Stop('cancelled', 'Scan cancelled', '');
     // Our own bugs must not be blamed on the site.
     throw e instanceof Stop || e instanceof TypeError || e instanceof ReferenceError ? e : explainFailure(e, url.host);
-  } finally {
-    signal.removeEventListener('abort', stop);
-    await browser?.close().catch(() => {});
-    guard?.close();
   }
 }
 
-async function visitPage(browser, url, device, emit) {
+async function visitPage(browser, url, device, emit, pace) {
   const ctx = await browser.newContext({ ...(device === 'mobile' ? MOBILE : DESKTOP), locale: 'en-US', acceptDownloads: false });
   try {
     await ctx.addInitScript(watchForFingerprinting);
@@ -117,9 +133,9 @@ async function visitPage(browser, url, device, emit) {
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
 
     const res = await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 30000 });
-    await page.waitForLoadState('load', { timeout: 12000 }).catch(() => {});
-    await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
-    await wait(1500);
+    await page.waitForLoadState('load', { timeout: pace.load }).catch(() => {});
+    await page.waitForLoadState('networkidle', { timeout: pace.idle }).catch(() => {});
+    await wait(pace.settle);
 
     const facts = await within(page.evaluate(readPage), 8000, null) ?? { text: '', title: '', meta: {}, tech: [], local: [], session: [], inlineCss: '' };
     const headers = await res.allHeaders().catch(() => res.headers());

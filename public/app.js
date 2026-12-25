@@ -6,6 +6,7 @@ import { race } from './race.js';
 
 const app = document.getElementById('app');
 let stream = null;
+addEventListener('pagehide', () => { stream?.leave(); });
 
 /* Reports stay in this browser and are never kept on the server. */
 const kept = new Map();
@@ -52,7 +53,7 @@ function home() {
 const STEPS = { open: 'Opening the page', measure: 'Timing it on a slow connection', browsers: 'Trying other browsers', write: 'Writing it up' };
 function start(raw, device, { force = false, against = null } = {}) {
   if (location.hash !== '#/scan') history.pushState(null, '', '#/scan');
-  stream?.close();
+  stream?.leave();
   let guess = 5, hosts = 0;
   const named = new Set();
   const steps = h('ol', { class: 'steps' }, ...Object.entries(STEPS).map(([id, t]) => h('li', { 'data-step': id }, t)));
@@ -68,8 +69,10 @@ function start(raw, device, { force = false, against = null } = {}) {
       h('div', { class: 'guess' }, h('label', { for: 'guess' }, 'Take a guess: how many other companies will find out?'), h('div', null, range, said)),
       h('p', { class: 'feed-title' }, count), feed))));
 
-  const q = new URLSearchParams({ url: raw, device, ...(force && { force: '1' }) });
+  const runId = crypto.randomUUID?.() ?? [...crypto.getRandomValues(new Uint32Array(4))].join('-');
+  const q = new URLSearchParams({ url: raw, device, run: runId, ...(force && { force: '1' }) });
   const es = stream = new EventSource(`/api/scan?${q}`);
+  es.leave = () => { es.close(); navigator.sendBeacon(`/api/cancel?run=${runId}`); };
   const on = (type, fn) => es.addEventListener(type, (e) => { if (stream === es) fn(JSON.parse(e.data)); });
   const finish = () => { es.close(); if (stream === es) stream = null; };
   on('queued', ({ ahead }) => { count.textContent = `Waiting for ${many(ahead, 'scan')} ahead of yours`; });
@@ -88,7 +91,7 @@ function start(raw, device, { force = false, against = null } = {}) {
   on('wall', (d) => { finish(); walled(d, raw, device, against); });
   on('stop', (d) => { finish(); stopped(d, raw, device, [], against); });
   on('done', async (r) => { finish(); const { id } = r; await keep(r); sessionStorage.setItem(`guess:${id}`, guess); if (!against) sessionStorage.setItem(`story:${id}`, '1'); location.hash = against ? `#/race/${against}/${id}` : `#/report/${id}`; });
-  es.onerror = () => { if (stream !== es) return; finish(); stopped({ title: 'We lost the connection', message: 'Check that Peel is still running, then try again.' }, raw, device); };
+  es.onerror = () => { if (stream !== es) return; finish(); stopped({ title: 'We lost the connection', message: 'Check your connection, then try again.' }, raw, device); };
 }
 
 /* ---------- when it can't be done ---------- */
@@ -127,7 +130,7 @@ async function load(id) {
 async function route() {
   const id = location.hash.match(/^#\/report\/([\w-]+)$/)?.[1];
   if (location.hash === '#/scan' && stream) return;
-  stream?.close(); stream = null;
+  stream?.leave(); stream = null;
   document.title = 'Peel: see what a website is really doing';
   const pair = location.hash.match(/^#\/race\/([\w-]+)\/([\w-]+)$/);
   if (!id && !pair) return home();

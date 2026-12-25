@@ -1,11 +1,24 @@
-FROM node:24-bookworm-slim
+FROM node:24-bookworm-slim AS app
 WORKDIR /app
-ENV PLAYWRIGHT_BROWSERS_PATH=/browsers NODE_ENV=production
+ENV PLAYWRIGHT_BROWSERS_PATH=/browsers NODE_ENV=production HOME=/tmp PEEL_NO_SANDBOX=1
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npx playwright-core install --with-deps --no-shell chromium && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends tini \
+  && npm ci --omit=dev && npx playwright-core install --with-deps --no-shell chromium && rm -rf /var/lib/apt/lists/*
 COPY server ./server
 COPY public ./public
+
+# The tests run inside the real image. If one fails the build fails, and the live site stays as it was.
+FROM app AS checked
+RUN apt-get update && apt-get install -y --no-install-recommends procps
+COPY test ./test
+COPY vercel.json ./
+RUN node --test --test-concurrency=1 test/*.test.js && touch /tests-passed
+
+FROM app
+COPY --from=checked /tests-passed /tests-passed
 # HOST beyond localhost switches on hosted mode, which blocks private networks.
-ENV HOST=0.0.0.0 PORT=80 HOME=/tmp PEEL_USER=node PEEL_NO_SANDBOX=1
+ENV HOST=0.0.0.0 PORT=80 PEEL_USER=node
 EXPOSE 80
+# tini clears away the helper processes that closed browsers leave behind.
+ENTRYPOINT ["tini", "--"]
 CMD ["node", "server/index.js"]

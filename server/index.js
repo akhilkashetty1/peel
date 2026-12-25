@@ -8,16 +8,14 @@ import { Stop } from './target.js';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
-const FONTS = {
-  '/fonts/gabarito.woff2': '@fontsource-variable/gabarito/files/gabarito-latin-wght-normal.woff2',
-  '/fonts/atkinson.woff2': '@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2',
-};
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+export const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const LIMIT_MS = 150_000;
+const HOSTED_LIMIT_MS = 110_000;
 const WINDOW_MS = 600_000;
 const PER_WINDOW = 8;
 
-export function createApp({ hosted = false } = {}) {
+export function createApp({ hosted = false, runScan = scan, limitMs = hosted ? HOSTED_LIMIT_MS : LIMIT_MS } = {}) {
+  const running = new Map(); // the visitor's own random id for a scan -> how to cancel it
   const visits = new Map(); // visitor address -> recent scan times, hosted mode only
   const queue = []; // one scan at a time: two at once would slow each other down and spoil the scores
   let busy = false;
@@ -42,6 +40,7 @@ export function createApp({ hosted = false } = {}) {
 
   function startScan(req, res, q) {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
+    res.flushHeaders(); // otherwise someone waiting in line hears nothing until the first heartbeat
     const abort = new AbortController();
     const emit = (type, data) => { if (!res.writableEnded && !res.destroyed) res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`); };
     const beat = setInterval(() => res.write(': still here\n\n'), 15000);
@@ -50,27 +49,31 @@ export function createApp({ hosted = false } = {}) {
       run: async () => {
         if (abort.signal.aborted) return;
         let late = false;
-        const timer = setTimeout(() => { late = true; abort.abort(); }, LIMIT_MS);
+        const timer = setTimeout(() => { late = true; abort.abort(); }, limitMs);
         try {
-          const report = await scan({ input: q.get('url'), device: q.get('device') === 'desktop' ? 'desktop' : 'mobile', force: q.get('force') === '1', hosted, signal: abort.signal, emit });
+          const report = await runScan({ input: q.get('url'), device: q.get('device') === 'desktop' ? 'desktop' : 'mobile', force: q.get('force') === '1', hosted, signal: abort.signal, emit });
           if (report) {
             // Nothing is stored here: the report lives in the visitor's own browser.
             emit('done', { id: randomUUID(), ...report });
           }
         } catch (e) {
           if (!(e instanceof Stop)) console.error(e);
-          if (late) emit('stop', { code: 'timeout', title: 'This page never settled down', message: 'We stopped after two and a half minutes. It may be loading things endlessly.' });
+          if (late) emit('stop', { code: 'timeout', title: 'This page never settled down', message: 'We stopped so the next person could have a turn. It may be loading things endlessly.' });
           else if (e instanceof Stop) emit('stop', { code: e.code, title: e.title, message: e.message, ...e.extra });
           else emit('stop', { code: 'unknown', title: 'The scan broke', message: 'That’s our fault, not yours. Try once more.' });
         } finally { clearTimeout(timer); clearInterval(beat); res.end(); }
       },
     };
-    res.on('close', () => {
+    const id = q.get('run');
+    const cancel = () => {
       clearInterval(beat);
       abort.abort();
+      if (running.get(id) === cancel) running.delete(id);
       const i = queue.indexOf(job);
-      if (i >= 0) queue.splice(i, 1);
-    });
+      if (i >= 0) { queue.splice(i, 1); res.end(); }
+    };
+    if (/^[\w-]{16,64}$/.test(id ?? '') && !running.has(id)) running.set(id, cancel);
+    res.on('close', cancel);
     if (hosted && tooMany(req)) { emit('stop', { code: 'limit', title: 'Time for a breather', message: `That’s ${PER_WINDOW} scans in ten minutes. Try again shortly, or run Peel on your own computer without limits.` }); return res.end(); }
     if (queue.length >= (hosted ? 4 : 20)) { emit('stop', { code: 'full', title: 'Lots of people are scanning', message: 'Try again in a few minutes.' }); return res.end(); }
     queue.push(job);
@@ -86,15 +89,17 @@ export function createApp({ hosted = false } = {}) {
     const hostOk = hosted || /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.headers.host ?? '');
     const siteOk = !url.pathname.startsWith('/api/') || ['same-origin', 'none', undefined].includes(req.headers['sec-fetch-site']);
     if (!hostOk || !siteOk) return res.writeHead(403).end('Not allowed');
+    // Some hosts never tell us a visitor has left, so the page says so itself.
+    if (url.pathname === '/api/cancel' && req.method === 'POST') { running.get(url.searchParams.get('run'))?.(); req.resume(); return res.writeHead(204).end(); }
     if (req.method !== 'GET' && req.method !== 'HEAD') return res.writeHead(405).end();
     if (url.pathname === '/api/scan') return startScan(req, res, url.searchParams);
     const base = path.join(root, 'public');
     let file;
-    try { file = FONTS[url.pathname] ? path.join(root, 'node_modules', FONTS[url.pathname]) : path.join(base, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname)); } catch { return res.writeHead(400).end(); }
-    if (!FONTS[url.pathname] && !file.startsWith(base + path.sep)) return res.writeHead(404).end('Not found');
+    try { file = path.join(base, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname)); } catch { return res.writeHead(400).end(); }
+    if (!file.startsWith(base + path.sep)) return res.writeHead(404).end('Not found');
     try {
       const body = await fs.readFile(file);
-      res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream', 'content-security-policy': CSP, 'cache-control': FONTS[url.pathname] ? 'max-age=31536000, immutable' : 'no-cache' }).end(body);
+      res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream', 'content-security-policy': CSP, 'cache-control': url.pathname.startsWith('/fonts/') ? 'max-age=31536000, immutable' : 'no-cache' }).end(body);
     } catch { res.writeHead(404).end('Not found'); }
   });
 }

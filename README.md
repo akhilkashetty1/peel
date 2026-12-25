@@ -70,15 +70,15 @@ Peel is made by the people behind [Datsnip](https://datsnip.com). It's mentioned
 
 ## Hosting it for other people
 
-By default Peel only listens on your own computer. Setting `HOST=0.0.0.0` (or `PEEL_HOSTED=1`) switches on hosted mode, which sends all page traffic through a proxy that refuses private network addresses. Scans run one at a time so they don't spoil each other's timing, and each visitor gets 8 scans per ten minutes on each server instance. Reports are never stored on the server. They live in the visitor's browser (the latest 20).
+By default Peel only listens on your own computer. Setting `HOST=0.0.0.0` (or `PEEL_HOSTED=1`) switches on hosted mode, which sends all page traffic through a proxy that refuses private network addresses. Scans run one at a time so they don't spoil each other's timing, and each visitor gets 8 scans per ten minutes on each server instance. A scan stops when its visitor leaves, and after 110 seconds at most. Reports are never stored on the server. They live in the visitor's browser (the latest 20).
 
-`Dockerfile.vercel` runs Peel with Chromium on [Vercel](https://vercel.com/docs/functions/runtimes/container), or any other container host:
+On [Vercel](https://vercel.com/docs/services), `vercel.json` serves `public/` from the CDN and sends only `/api` to a container with Chromium, built from `Dockerfile.vercel`. The tests run while that image is built, so a failing test stops the deploy. The same image also runs on its own on any other container host.
 
 ```bash
 vercel deploy --prod
 ```
 
-In that image Peel drops root before visiting anything and hides environment variables from the browser. Chromium's own sandbox is off (`PEEL_NO_SANDBOX=1`), so only run it where each container is an isolated VM, as on Vercel, or allow the sandbox and remove that line. For a busy public copy, add a firewall rate limit in front as well.
+In the image Peel drops root before visiting anything and hides environment variables from the browser. Chromium's own sandbox is off (`PEEL_NO_SANDBOX=1`), so only run it where each container is an isolated VM, as on Vercel, or allow the sandbox and remove that line. For a busy public copy, add a firewall rate limit in front as well.
 
 Small servers have slow processors, so speed scores there can come out lower than on your own computer.
 
