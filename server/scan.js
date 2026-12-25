@@ -51,8 +51,8 @@ export async function scan(o) {
 }
 
 async function run({ input, device, force, hosted, signal, emit, own }) {
-  // A hosted copy is shared, so one heavy page may not hold everyone up for long.
-  const pace = hosted ? { load: 7000, idle: 2500, settle: 1000, measure: 30000 } : { load: 12000, idle: 5000, settle: 1500, measure: 45000 };
+  // A hosted copy is shared, so it lingers less. Measuring keeps its full time: cut short, heavy pages get no speed score.
+  const pace = hosted ? { load: 7000, idle: 2500, settle: 1000, measure: 45000 } : { load: 12000, idle: 5000, settle: 1500, measure: 45000 };
   const target = normalise(input);
   let { url } = target;
   if (hosted) {
