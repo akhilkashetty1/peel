@@ -2,6 +2,8 @@
 
 Paste a website address. A real browser visits it, and you get to play with what it found: how fast it is, who it talks to, what it remembers, who it locks out, and what to fix first. No developer knowledge needed.
 
+**Try it: [peel-alpha.vercel.app](https://peel-alpha.vercel.app)**
+
 ## Run it
 
 You need [Node.js](https://nodejs.org) 22.19 or newer and Google Chrome.
@@ -14,7 +16,7 @@ npm install
 npm start
 ```
 
-Then open <http://localhost:4321>. A scan takes 20 to 70 seconds.
+Then open <http://localhost:4321>. A scan usually takes 20 to 70 seconds. Heavy sites can take up to two minutes on the hosted copy.
 
 To also get real pictures from Firefox and Safari's engine:
 
