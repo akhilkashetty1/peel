@@ -60,13 +60,15 @@ function start(raw, device, { force = false, against = null } = {}) {
   const named = new Set();
   const steps = h('ol', { class: 'steps' }, ...Object.entries(STEPS).map(([id, t]) => h('li', { 'data-step': id }, t)));
   const feed = h('div', { class: 'feed' });
-  const screen = h('div', { class: 'phone waiting' });
+  // The chosen device from the first moment, holding a sketch of a page until the real one turns up.
+  const screen = h('div', { class: `phone ${device}` }, h('div', { class: 'sketch', 'aria-hidden': 'true' }, ['s-bar', 's-pic', '', '', 's-short', 's-button'].map((c) => h('i', { class: c }))));
   const count = h('strong', null, 'Knocking on the door…');
-  const title = h('h1', null, `Visiting ${raw.replace(/^https?:\/\//, '').slice(0, 60) || 'the page'}`);
+  const name = raw.trim().replace(/^https?:\/\//i, '').replace(/^www\./i, '').split(/[/?#]/)[0].slice(0, 60) || 'the page';
+  const title = h('h1', { class: name.length > 20 ? 'long' : '' }, h('span', null, 'Visiting '), name);
   const said = h('output', null, '5');
   const range = h('input', { type: 'range', min: 0, max: 60, value: 5, id: 'guess', oninput: (e) => { guess = Number(e.target.value); said.textContent = guess === 60 ? '60+' : guess; } });
   show(h('main', { class: 'scan' }, h('header', null, wordmark(), h('a', { class: 'quiet', href: '#/' }, 'Cancel')),
-    h('div', { class: 'scan-grid' }, h('div', { class: 'scan-side' }, screen, companion()), h('div', null, title,
+    h('div', { class: 'scan-grid' }, h('div', { class: `scan-side ${device}` }, h('div', { class: 'device' }, screen), companion()), h('div', null, title,
       h('p', null, 'About a minute. We’re loading it for real.'), steps,
       h('div', { class: 'guess' }, h('label', { for: 'guess' }, 'Take a guess: how many other companies will find out?'), h('div', null, range, said)),
       h('p', { class: 'feed-title' }, count), feed))));
@@ -89,7 +91,7 @@ function start(raw, device, { force = false, against = null } = {}) {
     named.add(company ?? host);
     if (named.size <= 45) feed.append(h('span', { class: tracker ? 'tracker' : '' }, company ?? host));
   });
-  on('shot', ({ shot }) => { screen.className = `phone ${device}`; screen.replaceChildren(picture(shot, 'The page we just opened')); });
+  on('shot', ({ shot }) => { const first = !screen.querySelector('img'); screen.replaceChildren(picture(shot, 'The page we just opened')); if (first) screen.firstChild.classList.add('arrive'); });
   on('wall', (d) => { finish(); walled(d, raw, device, against); });
   on('stop', (d) => { finish(); stopped(d, raw, device, [], against); });
   on('done', async (r) => { finish(); const { id } = r; await keep(r); sessionStorage.setItem(`guess:${id}`, guess); if (!against) sessionStorage.setItem(`story:${id}`, '1'); location.hash = against ? `#/race/${against}/${id}` : `#/report/${id}`; });

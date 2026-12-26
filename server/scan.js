@@ -24,7 +24,7 @@ async function launchChrome(args, proxy) {
   // The browser gets no environment secrets. PEEL_NO_SANDBOX is for containers that are already isolated VMs.
   const { PATH, HOME, TMPDIR, LANG } = process.env;
   const env = Object.fromEntries(Object.entries({ PATH, HOME, TMPDIR, LANG }).filter(([, v]) => v));
-  const opts = { host: '127.0.0.1', args, proxy, timeout: 30000, env, chromiumSandbox: process.env.PEEL_NO_SANDBOX !== '1' };
+  const opts = { host: '127.0.0.1', args, proxy, timeout: 15000, env, chromiumSandbox: process.env.PEEL_NO_SANDBOX !== '1' };
   try { return await chromium.launchServer({ ...opts, channel: 'chrome' }); } catch (first) {
     if (!fs.existsSync(chromium.executablePath())) {
       if (/not found|Executable doesn't exist/i.test(first.message)) throw new Stop('no-browser', 'Peel needs Chrome', 'Install Google Chrome, or run “npx playwright-core install chromium”, then try again.');
@@ -67,12 +67,26 @@ async function run({ input, device, force, hosted, signal, emit, own, measureMs 
   if (guard) own(() => guard.close());
   try {
     emit('step', { id: 'open' });
-    const port = await freePort();
-    // WebRTC could otherwise send traffic around the guard proxy.
-    const chrome = await launchChrome([`--remote-debugging-port=${port}`, ...(hosted ? ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] : [])], proxy);
-    own(() => chrome.kill());
-    if (signal.aborted) throw new Stop('cancelled', 'Scan cancelled', '');
-    const browser = await chromium.connect(chrome.wsEndpoint(), { timeout: 15000 });
+    let port, browser;
+    // Now and then Chrome doesn't start, or starts but never opens a tab. Waiting doesn't help; another Chrome does.
+    for (let tries = 0; !browser; tries++) {
+      port = await freePort();
+      let chrome;
+      try {
+        // WebRTC could otherwise send traffic around the guard proxy.
+        chrome = await launchChrome([`--remote-debugging-port=${port}`, ...(hosted ? ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] : [])], proxy);
+        const mine = chrome;
+        own(() => mine.kill());
+        if (signal.aborted) throw new Stop('cancelled', 'Scan cancelled', '');
+        const fresh = await chromium.connect(chrome.wsEndpoint(), { timeout: 10000 });
+        if (!await within(fresh.newPage().then((p) => p.close()).then(() => true), 6000, false)) throw new Error('no tab');
+        browser = fresh;
+      } catch (e) {
+        if (e instanceof Stop || signal.aborted) throw e;
+        if (tries) throw new Stop('browser', 'Our browser didn’t start', 'That’s on us, not the site. Try again in a moment.');
+        if (chrome) await within(chrome.kill(), 3000);
+      }
+    }
 
     let visit;
     try { visit = await visitPage(browser, url, device, emit, pace); } catch (e) {
@@ -108,6 +122,7 @@ async function run({ input, device, force, hosted, signal, emit, own, measureMs 
 
 async function visitPage(browser, url, device, emit, pace) {
   const ctx = await browser.newContext({ ...(device === 'mobile' ? MOBILE : DESKTOP), locale: 'en-US', acceptDownloads: false });
+  let settled = false;
   try {
     await ctx.addInitScript(watchForFingerprinting);
     const page = await ctx.newPage();
@@ -134,15 +149,27 @@ async function visitPage(browser, url, device, emit, pace) {
     page.on('pageerror', () => errors++);
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
 
+    const jpeg = (p, o) => p.screenshot({ type: 'jpeg', quality: 62, timeout: 10000, animations: 'disabled', scale: 'css', ...o }).then((b) => `data:image/jpeg;base64,${b.toString('base64')}`).catch(() => null);
+    // Show the page as soon as it has painted something, rather than after it has settled. A few looks at most, and
+    // never in the way: the page is left as it is, and a slow picture is given up on.
+    const glimpses = (async () => {
+      for (let shown = 0; shown < 3 && !settled;) {
+        const painted = await within(page.evaluate(() => performance.getEntriesByName('first-contentful-paint').length > 0), 1000, false).catch(() => false);
+        const early = painted && !settled && await jpeg(page, { animations: 'allow', timeout: 2000 });
+        if (early && !settled) { emit('shot', { shot: early }); shown++; }
+        for (let i = 0; i < (early ? 10 : 2) && !settled; i++) await wait(200);
+      }
+    })();
     const res = await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.waitForLoadState('load', { timeout: pace.load }).catch(() => {});
     await page.waitForLoadState('networkidle', { timeout: pace.idle }).catch(() => {});
     await wait(pace.settle);
+    settled = true;
+    await glimpses;
 
     const facts = await within(page.evaluate(readPage), 8000, null) ?? { text: '', title: '', meta: {}, tech: [], local: [], session: [], inlineCss: '' };
     const headers = await res.allHeaders().catch(() => res.headers());
     Object.assign(facts, { status: res.status(), headers, contentType: headers['content-type'], finalUrl: page.url() });
-    const jpeg = (p, o) => p.screenshot({ type: 'jpeg', quality: 62, timeout: 10000, animations: 'disabled', scale: 'css', ...o }).then((b) => `data:image/jpeg;base64,${b.toString('base64')}`).catch(() => null);
     const shot = await jpeg(page);
     if (shot) emit('shot', { shot });
     const cookies = (await ctx.cookies()).map((c) => describeCookie(c, facts.finalUrl));
@@ -155,7 +182,7 @@ async function visitPage(browser, url, device, emit, pace) {
       if (ok) ogShot = await jpeg(p2.locator('img').first());
     }
     return { facts, requests: [...requests], cookies, shot, ogShot, errors, css: css.join('\n') + facts.inlineCss, types: [...types] };
-  } finally { await ctx.close().catch(() => {}); }
+  } finally { settled = true; await ctx.close().catch(() => {}); }
 }
 
 /* Runs inside the scanned page. */

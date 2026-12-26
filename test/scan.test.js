@@ -16,7 +16,9 @@ async function run(path, o = {}) {
   } catch (e) { if (!e.code) throw e; return { kind: e.code, events }; }
 }
 test('a full report finds what was planted', async () => {
-  const { report: r } = await run('/');
+  const { report: r, events } = await run('/');
+  const before = events.slice(0, events.findIndex((e) => e.id === 'measure')).filter((e) => e.type === 'shot');
+  assert.ok(before.length >= 2, 'the page is shown while it is still loading, then again once settled');
   assert.ok(r.metrics.tbt > 400, `freeze ${r.metrics.tbt}`);
   assert.ok(r.metrics.cls > 0.1, `jump ${r.metrics.cls}`);
   assert.deepEqual(r.cookies.map((c) => c.name).sort(), ['PHPSESSID', '_ga']);
