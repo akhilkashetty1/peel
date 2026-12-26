@@ -52,7 +52,7 @@ function home(value = '') {
 }
 
 /* ---------- scanning ---------- */
-const STEPS = { open: 'Opening the page', measure: 'Timing it on a slow connection', browsers: 'Trying other browsers', write: 'Writing it up' };
+const STEPS = { open: 'Opening the page', measure: 'Timing it on a slow connection', browsers: 'Checking other browsers', write: 'Writing it up' };
 function start(raw, device, { force = false, against = null } = {}) {
   if (location.hash !== '#/scan') history.pushState(null, '', '#/scan');
   stream?.leave();

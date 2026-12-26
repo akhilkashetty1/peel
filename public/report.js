@@ -36,7 +36,7 @@ export function report(r, guess, { again, rival }) {
   return [
     h('nav', { class: 'bar', 'aria-label': 'Report' }, h('div', { class: 'lockup' }, h('a', { class: 'wordmark', href: '#/' }, 'Peel'), madeBy('report')),
       h('div', { class: 'bar-links' }, link('speed', 'Speed'), link('privacy', 'Privacy'), link('everyone', 'Everyone'), link('people', 'People'), link('hood', 'Under the hood'), link('todo', 'To-do list')),
-      choices('Wording', [['Plain words', 'plain'], ['Developer words', 'dev']], (w) => { document.body.dataset.words = w; }, document.body.dataset.words === 'dev' ? 1 : 0)),
+      choices('Wording', [[['Plain', h('span', { class: 'wide' }, ' words')], 'plain'], [['Developer', h('span', { class: 'wide' }, ' words')], 'dev']], (w) => { document.body.dataset.words = w; }, document.body.dataset.words === 'dev' ? 1 : 0)),
     h('main', null,
       h('section', { class: 'hero' }, h('div', { class: `hero-peel ${r.device}` }, peel.box, peel.button),
         h('div', { class: 'hero-talk' }, h('h1', null, verdict(r)),
